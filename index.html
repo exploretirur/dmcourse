@@ -601,7 +601,7 @@ function tExams(){const d=S.draft;if(S.ed)return edExam();
  <button ${d.secs.length?'':'disabled'} onclick="saveExam()">${d.date?'Publish exam for '+esc(d.date):'Save exam (set date later)'}</button> <button class="g" onclick="S.draft=null;render()">Discard</button>`}</div>
  ${S.exams.sort((a,b)=>b.ts-a.ts).map(e=>{const ss=S.subs.filter(s=>s.examId==e.id);return`<div class="card"><b>${esc(e.title)}</b> <span class="mu">${e.qs.length} questions · ${e.qs.reduce((s,q)=>s+q.marks,0)} marks</span>
  <p class="mu" style="margin:4px 0">${schedTxt(e)}</p><p class="mu" style="margin:4px 0">👥 ${audOf(e).all?'All students':audOf(e).to.length+' selected student(s)'}</p><p>${ss.length} submitted · ${ss.filter(s=>s.checked).length} checked · Marks: ${e.published?'<span class="ok">published</span>':'<span class="mu">not published</span>'}</p>
- <button onclick="S.open={e:'${e.id}'};render()">Check answers</button> <button class="g" onclick="openEdit('${e.id}')">✏️ Edit</button> <button class="g" onclick="openAud('${e.id}')">👥 Students</button> <button class="g" onclick="notifyExam('${e.id}')">🔔 Notify</button> <button class="g" onclick="openDate('${e.id}')">📅 ${e.openAt?'Change date':'Set date'}</button> <button class="g" onclick="pubMarks('${e.id}',${!e.published})">${e.published?'Unpublish marks':'Publish marks'}</button> <button class="d" onclick="delExam('${e.id}')">Delete</button></div>`}).join('')}`}
+ <button onclick="S.open={e:'${e.id}'};render()">Check answers</button> ${e.published?`<button onclick="S.open={e:'${e.id}',list:1};render();scrollTo(0,0)">📊 Marks list</button> `:''}<button class="g" onclick="openEdit('${e.id}')">✏️ Edit</button> <button class="g" onclick="openAud('${e.id}')">👥 Students</button> <button class="g" onclick="notifyExam('${e.id}')">🔔 Notify</button> <button class="g" onclick="openDate('${e.id}')">📅 ${e.openAt?'Change date':'Set date'}</button> <button class="g" onclick="pubMarks('${e.id}',${!e.published})">${e.published?'Unpublish marks':'Publish marks'}</button> <button class="d" onclick="delExam('${e.id}')">Delete</button></div>`}).join('')}`}
 const tm=t=>t&&t.toMillis?t.toMillis():(t&&t.seconds?t.seconds*1000:0);
 const p2=n=>String(n).padStart(2,'0'),ymd=ms=>{const d=new Date(ms);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())},hm=ms=>{const d=new Date(ms);return p2(d.getHours())+':'+p2(d.getMinutes())};
 const fmtD=ms=>new Date(ms).toLocaleDateString([],{weekday:'short',day:'numeric',month:'short',year:'numeric'}),fmtT=ms=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -627,12 +627,37 @@ async function delExam(id){const e=S.exams.find(x=>x.id==id);if(!confirm('Delete
 async function pubMarks(id,v){const ss=S.subs.filter(s=>s.examId==id),ck=ss.filter(s=>s.checked);if(v&&ck.length<ss.length&&!confirm((ss.length-ck.length)+' submission(s) are not checked yet and will get no result. Publish anyway?'))return;
  const b=db.batch();ck.forEach(s=>{const r=db.doc('results/'+s.id);v?b.set(r,{examId:id,uid:s.uid,marks:s.marks,total:s.total,max:s.max}):b.delete(r)});b.update(db.doc('exams/'+id),{published:v});await b.commit()}
 function markView(){const e=S.exams.find(x=>x.id==S.open.e),k=(S.keys[e.id]||{}).ai||[],ss=S.subs.filter(s=>s.examId==e.id),cur=S.open.s&&ss.find(s=>s.id==S.open.s);
+ if(S.open.list)return marksList(e);
  if(!cur)return`<button class="g" onclick="S.open=null;render()">← Back</button><div class="card"><b>${esc(e.title)} – submissions</b>${ss.map(s=>`<div class="item" onclick="S.open.s='${s.id}';render()">${esc(s.name)} <span class="mu">${esc(handle(unOf(s.uid)||s.un))}</span> <span class="tag">${s.checked?'checked · '+s.total+'/'+s.max:'to check'}</span></div>`).join('')||'<p class="mu">No submissions yet.</p>'}</div>`;
  return`<button class="g" onclick="delete S.open.s;render()">← Back</button><div class="card"><b>${esc(cur.name)} – ${esc(e.title)}</b>
  ${e.qs.map((q,i)=>{const a=cur.answers[i],m=q.type=='mcq';return`<hr><p><b>${i+1}.</b> ${esc(q.q)} <span class="tag">max ${q.marks}</span></p>
  <p>Answer: ${m?`${a>=0?esc('ABCDE'[a]+') '+q.opts[a]):'<i>not answered</i>'}<br><span class="mu">Correct: ${k[i]>=0?esc('ABCDE'[k[i]]+') '+q.opts[k[i]]):'n/a'}</span>`:`<span style="white-space:pre-wrap">${esc(a)||'<i>not answered</i>'}</span>`}</p>
  <label>Marks <input class="mk" type="number" min="0" max="${q.marks}" step="0.5" style="width:90px" value="${cur.marks?.[i]??(m&&a>=0?(a===k[i]?q.marks:0):'')}"> / ${q.marks}</label>`}).join('')}
  <p><button onclick="saveMarks('${cur.id}')">Save marks</button> <span id="mm" class="ok"></span></p></div>`}
+/* ---------- teacher: marks list of a published exam ---------- */
+function mlRows(e){const a=audOf(e),stu=(S.users||[]).filter(u=>u.role=='student'),elig=a.all?stu:stu.filter(u=>a.to.includes(u.id)),
+ rows=elig.map(u=>({u,s:S.subs.find(x=>x.examId==e.id&&x.uid==u.id)})),
+ done=rows.filter(r=>r.s&&r.s.checked&&r.s.max).sort((x,y)=>y.s.total/y.s.max-x.s.total/x.s.max||(x.u.name||'').localeCompare(y.u.name||'')),
+ pend=rows.filter(r=>r.s&&!(r.s.checked&&r.s.max)),none=rows.filter(r=>!r.s);
+ let rk=0,prev=null;done.forEach((r,i)=>{const p=Math.round(r.s.total*100/r.s.max);if(p!==prev){rk=i+1;prev=p}r.rank=rk;r.p=p});
+ return{done,pend,none,all:rows}}
+function marksList(e){const L=mlRows(e),max=e.qs.reduce((t,q)=>t+q.marks,0),ps=L.done.map(r=>r.p),closed=tm(e.closeAt)&&Date.now()>tm(e.closeAt),
+ line=(rk,r,mk,pcv,st)=>`<tr><td>${rk}</td><td>${esc(r.u.name)} <span class="mu">${esc(handle(r.u.username))}</span></td><td>${mk}</td><td>${pcv}</td><td>${st}</td></tr>`;
+ return`<button class="g" onclick="S.open=null;render()">← Back to exams</button><div class="card"><b>📊 ${esc(e.title)} – Marks list</b>
+ <p class="mu" style="margin:4px 0">${e.published?'<span class="ok">Marks published</span>':'<span class="er">Marks not published</span>'} · ${closed?'Exam closed':'Exam not closed yet'} · Max ${max} marks</p>
+ <p class="mu" style="margin:4px 0 10px">Submitted ${L.all.length-L.none.length} of ${L.all.length} · Checked ${L.done.length}${ps.length?` · Average ${Math.round(ps.reduce((t,x)=>t+x,0)/ps.length)}% · Highest ${Math.max(...ps)}% · Lowest ${Math.min(...ps)}%`:''}</p>
+ <div class="row" style="margin-bottom:10px"><button style="flex:none" onclick="dlMarks('${e.id}')">⬇ Download CSV</button><button class="g" style="flex:none" onclick="window.print()">🖨 Print</button></div>
+ <div style="overflow-x:auto"><table><tr><th>Rank</th><th>Student</th><th>Marks</th><th>%</th><th>Status</th></tr>
+ ${L.done.map(r=>line(r.rank,r,r.s.total+' / '+r.s.max,r.p+'%','<span class="ok">Pass</span>'.replace('Pass',r.p>=40?'Pass':'Fail').replace('ok',r.p>=40?'ok':'er'))).join('')}
+ ${L.pend.map(r=>line('–',r,'–','–','<span class="tag">to check</span>')).join('')}
+ ${L.none.map(r=>line('–',r,'–','–','<span class="mu">not submitted</span>')).join('')}
+ ${L.all.length?'':'<tr><td colspan="5" class="mu">No students are assigned to this exam.</td></tr>'}</table></div></div>`}
+function dlMarks(id){const e=S.exams.find(x=>x.id==id);if(!e)return;const L=mlRows(e),q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',
+ out=[['Rank','Name','Username','Marks','Out of','Percentage','Status'].map(q).join(',')];
+ L.done.forEach(r=>out.push([r.rank,r.u.name,r.u.username||'',r.s.total,r.s.max,r.p+'%',r.p>=40?'Pass':'Fail'].map(q).join(',')));
+ L.pend.forEach(r=>out.push(['',r.u.name,r.u.username||'','','','','To check'].map(q).join(',')));
+ L.none.forEach(r=>out.push(['',r.u.name,r.u.username||'','','','','Not submitted'].map(q).join(',')));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+out.join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download=(e.title||'exam').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'_')+'_marks.csv';document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},3000)}
 async function saveMarks(id){const s=S.subs.find(x=>x.id==id),e=S.exams.find(x=>x.id==s.examId),ins=[...document.querySelectorAll('.mk')];
  const marks=ins.map((x,i)=>Math.min(e.qs[i].marks,Math.max(0,parseFloat(x.value)||0))),d={marks,total:marks.reduce((a,b)=>a+b,0),max:e.qs.reduce((a,q)=>a+q.marks,0),checked:true},b=db.batch();
  b.update(db.doc('submissions/'+id),d);if(e.published)b.set(db.doc('results/'+id),{examId:e.id,uid:s.uid,...d});await b.commit();$('#mm').textContent='Saved ✓'}
